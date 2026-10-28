@@ -1,4 +1,4 @@
-<!doctype html><html><head><meta charset=utf8><meta name=viewport content="width=device-width,initial-scale=1,viewport-fit=cover"><style>:root{color-scheme:light;box-sizing:border-box;padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px)}html{scroll-padding-top:env(safe-area-inset-top,0px)}body{margin:0;padding:0;font:14px -apple-system,BlinkMacSystemFont,sans-serif;background:#fff;color:#000}img{max-width:100%}[hidden]:not([hidden=until-found i]){display:none!important}</style></head><body>
+<!doctype html><html><head><meta charset=utf8><meta name=viewport content="width=device-width,initial-scale=1,viewport-fit=cover"><meta name="description" content="Learn French by speaking: listen, repeat out loud, and get your speaking scored. A free interactive beginner course."><meta name="theme-color" content="#1C3577"><meta property="og:type" content="website"><meta property="og:site_name" content="French 101"><meta property="og:title" content="French 101 — learn French by speaking"><meta property="og:description" content="Listen, repeat out loud, and get your speaking scored. A free interactive French course."><meta property="og:url" content="https://thumpersecure.github.io/french-101/"><meta property="og:image" content="https://thumpersecure.github.io/french-101/og.png?v=20261028"><meta property="og:image:type" content="image/png"><meta property="og:image:width" content="1200"><meta property="og:image:height" content="630"><meta property="og:image:alt" content="French 101 — a Paris enamel street plaque"><meta name="twitter:card" content="summary_large_image"><meta name="twitter:title" content="French 101 — learn French by speaking"><meta name="twitter:description" content="Listen, repeat out loud, and get your speaking scored. A free interactive French course."><meta name="twitter:image" content="https://thumpersecure.github.io/french-101/og.png?v=20261028"><style>:root{color-scheme:light;box-sizing:border-box;padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px)}html{scroll-padding-top:env(safe-area-inset-top,0px)}body{margin:0;padding:0;font:14px -apple-system,BlinkMacSystemFont,sans-serif;background:#fff;color:#000}img{max-width:100%}[hidden]:not([hidden=until-found i]){display:none!important}</style></head><body>
 <title>French 101</title>
 <meta name="claude:viewport-fit-sides" content="cover">
 <link rel="preconnect" href="https://fonts.googleapis.com">
@@ -1753,10 +1753,31 @@ function speakerOpt(i){ const vs=TTS.voices; if(vs.length>1)return {voice:vs[i%v
 
 /* ---------------- speech recognition ---------------- */
 const SR=window.SpeechRecognition||window.webkitSpeechRecognition;
-const MIC={state:SR?'unknown':'unsupported',rec:null};
+const MIC={state:SR?'unknown':'unsupported',rec:null,granted:false};
 const micUsable=()=>!['blocked','unsupported','network'].includes(MIC.state);
-function recognize(onInterim){ return new Promise((resolve,reject)=>{
+/* Explicitly ask for the microphone with getUserMedia FIRST. This raises the
+   browser's real, remembered permission prompt (SpeechRecognition.start() only
+   raises a transient one that Chrome forgets and sometimes suppresses). Once the
+   grant is in hand we release the stream right away — SpeechRecognition reuses the
+   standing permission without asking again. */
+async function ensureMicPermission(){
+ if(MIC.granted)return;
+ const md=navigator.mediaDevices;
+ if(!md||!md.getUserMedia)return; /* old browser: let SpeechRecognition try its own prompt */
+ let stream;
+ try{ stream=await md.getUserMedia({audio:true}); }
+ catch(e){
+  const n=(e&&e.name)||'';
+  if(n==='NotAllowedError'||n==='SecurityError')throw 'not-allowed';
+  if(n==='NotFoundError'||n==='DevicesNotFoundError'||n==='OverconstrainedError')throw 'audio-capture';
+  throw 'blocked';
+ }
+ MIC.granted=true;
+ try{stream.getTracks().forEach(t=>t.stop());}catch(e){}
+}
+function recognize(onInterim){ return new Promise(async(resolve,reject)=>{
  if(!SR){reject('unsupported');return;}
+ try{ await ensureMicPermission(); }catch(permErr){ reject(permErr); return; }
  let rec; try{rec=new SR()}catch(e){reject('unsupported');return;}
  rec.lang='fr-FR'; rec.interimResults=true; rec.maxAlternatives=5; rec.continuous=false;
  let last=null, err=null;
@@ -1829,7 +1850,7 @@ function micWidget(box,o){
  const btn=$('.micbig',box), st=$('.micstate',box), slot=$('.heardSlot',box);
  btn.onclick=async()=>{
   if(MIC.rec){try{MIC.rec.stop()}catch(e){} return;}
-  stopAudio(); btn.classList.add('live'); st.textContent='Listening… speak now';
+  stopAudio(); btn.classList.add('live'); st.textContent=MIC.granted?'Listening… speak now':'Allow the microphone if asked, then speak…';
   try{
    const alts=await recognize(t=>{st.textContent='… '+t;});
    btn.classList.remove('live'); MIC.state='ok';
