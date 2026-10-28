@@ -1773,17 +1773,25 @@ async function ensureMicPermission(){
   throw 'blocked';
  }
  MIC.granted=true;
+ /* Release the primer stream, then WAIT for the capture device to finish tearing
+    down before SpeechRecognition grabs the mic. Starting recognition the instant
+    after track.stop() races the teardown, so it captures silence (no-speech).
+    This runs only on the first tap; later taps skip straight to recognition. */
  try{stream.getTracks().forEach(t=>t.stop());}catch(e){}
+ await new Promise(r=>setTimeout(r,300));
 }
-function recognize(onInterim){ return new Promise(async(resolve,reject)=>{
+function recognize(onInterim,onStart){ return new Promise(async(resolve,reject)=>{
  if(!SR){reject('unsupported');return;}
  try{ await ensureMicPermission(); }catch(permErr){ reject(permErr); return; }
  let rec; try{rec=new SR()}catch(e){reject('unsupported');return;}
  rec.lang='fr-FR'; rec.interimResults=true; rec.maxAlternatives=5; rec.continuous=false;
- let last=null, err=null;
+ let last=null, err=null, gotAudio=false;
+ rec.onstart=()=>{ try{console.info('[mic] listening');}catch(_){} onStart&&onStart(); };
+ rec.onaudiostart=()=>{ gotAudio=true; };
  rec.onresult=e=>{ last=e.results; let t=''; for(let i=0;i<e.results.length;i++) t+=e.results[i][0].transcript; onInterim&&onInterim(t); };
- rec.onerror=e=>{err=e.error||'error'};
+ rec.onerror=e=>{ err=e.error||'error'; try{console.warn('[mic] error:',err);}catch(_){} };
  rec.onend=()=>{ MIC.rec=null;
+  try{console.info('[mic] end — error:',err||'none','· audio:',gotAudio,'· result:',!!(last&&last.length));}catch(_){}
   if(err&&err!=='no-speech'&&err!=='aborted'){reject(err);return;}
   if(!last||!last.length){resolve([]);return;}
   if(last.length===1){ const r=last[0], a=[]; for(let j=0;j<r.length;j++)a.push(r[j].transcript); resolve(a); }
@@ -1852,7 +1860,7 @@ function micWidget(box,o){
   if(MIC.rec){try{MIC.rec.stop()}catch(e){} return;}
   stopAudio(); btn.classList.add('live'); st.textContent=MIC.granted?'Listening… speak now':'Allow the microphone if asked, then speak…';
   try{
-   const alts=await recognize(t=>{st.textContent='… '+t;});
+   const alts=await recognize(t=>{st.textContent='… '+t;}, ()=>{st.textContent='Listening… speak now';});
    btn.classList.remove('live'); MIC.state='ok';
    if(!alts.length){st.textContent="I didn't catch anything. Tap and try again."; return;}
    st.textContent='Tap to try again';
